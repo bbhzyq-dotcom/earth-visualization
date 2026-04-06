@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>D3.js 地球可视化</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <script src="https://d3js.org/topojson.v3.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            color: #fff;
+        }
+        h1 {
+            margin-bottom: 10px;
+            font-size: 2rem;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+        .subtitle {
+            color: #94a3b8;
+            margin-bottom: 20px;
+            font-size: 0.95rem;
+        }
+        #globe-container {
+            width: 800px;
+            height: 500px;
+            background: radial-gradient(circle at 50% 50%, #1e3a5f 0%, #0a1628 100%);
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.5), inset 0 0 100px rgba(100,200,255,0.1);
+            overflow: hidden;
+            position: relative;
+        }
+        #globe {
+            width: 100%;
+            height: 100%;
+            cursor: grab;
+        }
+        #globe:active {
+            cursor: grabbing;
+        }
+        .controls {
+            margin-top: 20px;
+            display: flex;
+            gap: 15px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 0.9rem;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
+            color: white;
+            box-shadow: 0 4px 15px rgba(59, 130, 246, 0.3);
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(59, 130, 246, 0.4);
+        }
+        button.active {
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+            box-shadow: 0 4px 15px rgba(16, 185, 129, 0.3);
+        }
+        .info {
+            margin-top: 20px;
+            padding: 15px 25px;
+            background: rgba(255,255,255,0.05);
+            border-radius: 10px;
+            font-size: 0.85rem;
+            color: #94a3b8;
+            text-align: center;
+            max-width: 600px;
+        }
+        .country-info {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            background: rgba(0,0,0,0.7);
+            padding: 10px 15px;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s ease;
+        }
+        .country-info.visible {
+            opacity: 1;
+        }
+        .graticule {
+            fill: none;
+            stroke: rgba(100, 150, 200, 0.15);
+            stroke-width: 0.5;
+        }
+        .country {
+            fill: #2d5a87;
+            stroke: #4a9eff;
+            stroke-width: 0.5;
+            transition: fill 0.2s ease;
+        }
+        .country:hover {
+            fill: #4a8fd4;
+        }
+        .sphere {
+            fill: #1e3a5f;
+        }
+        .ocean {
+            fill: #0a1628;
+        }
+        .legend {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(0,0,0,0.6);
+            padding: 12px;
+            border-radius: 8px;
+            font-size: 0.75rem;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 5px;
+        }
+        .legend-color {
+            width: 16px;
+            height: 16px;
+            border-radius: 3px;
+            border: 1px solid #4a9eff;
+        }
+    </style>
+</head>
+<body>
+    <h1>D3.js 地球可视化</h1>
+    <p class="subtitle">交互式3D地球仪 - 拖拽旋转 | 点击查看国家信息</p>
+    
+    <div id="globe-container">
+        <svg id="globe"></svg>
+        <div class="country-info" id="country-info"></div>
+        <div class="legend">
+            <div class="legend-item">
+                <div class="legend-color" style="background: #2d5a87;"></div>
+                <span>国家/地区</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-color" style="background: #0a1628; border-color: #4a9eff;"></div>
+                <span>海洋</span>
+            </div>
+        </div>
+    </div>
+    
+    <div class="controls">
+        <button onclick="resetView()">重置视图</button>
+        <button onclick="toggleRotation()" id="rotate-btn">开始旋转</button>
+        <button onclick="toggleBorders()" id="borders-btn" class="active">显示边界</button>
+    </div>
+    
+    <div class="info">
+        提示：拖拽地球仪可以旋转视角，点击国家可查看详细信息。使用底部按钮控制旋转和边界显示。
+    </div>
+
+    <script>
+        const width = 800;
+        const height = 500;
+        const radius = 200;
+
+        const svg = d3.select("#globe")
+            .attr("viewBox", `0 0 ${width} ${height}`)
+            .attr("preserveAspectRatio", "xMidYMid meet");
+
+        const defs = svg.append("defs");
+
+        const glow = defs.append("filter")
+            .attr("id", "glow")
+            .attr("x", "-50%")
+            .attr("y", "-50%")
+            .attr("width", "200%")
+            .attr("height", "200%");
+        
+        glow.append("feGaussianBlur")
+            .attr("stdDeviation", "3")
+            .attr("result", "coloredBlur");
+        
+        const feMerge = glow.append("feMerge");
+        feMerge.append("feMergeNode").attr("in", "coloredBlur");
+        feMerge.append("feMergeNode").attr("in", "SourceGraphic");
+
+        const projection = d3.geoOrthographic()
+            .scale(radius)
+            .translate([width / 2, height / 2])
+            .clipAngle(90);
+
+        const path = d3.geoPath().projection(projection);
+
+        const graticule = d3.geoGraticule()();
+        let rotationTimer = null;
+        let isRotating = false;
+        let showBorders = true;
+
+        const sphere = { type: "Sphere" };
+        const countries = [];
+        let countryData = [];
+
+        const countryInfo = document.getElementById("country-info");
+
+        async function loadWorldData() {
+            try {
+                const world = await d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json");
+                const countriesFeature = topojson.feature(world, world.objects.countries);
+                countryData = countriesFeature.features;
+                
+                countries.forEach(selection => selection.remove());
+                
+                svg.append("circle")
+                    .attr("class", "ocean")
+                    .attr("cx", width / 2)
+                    .attr("cy", height / 2)
+                    .attr("r", radius + 5)
+                    .attr("filter", "url(#glow)");
+
+                svg.append("circle")
+                    .attr("class", "sphere")
+                    .attr("cx", width / 2)
+                    .attr("cy", height / 2)
+                    .attr("r", radius);
+
+                svg.append("path")
+                    .datum(graticule)
+                    .attr("class", "graticule")
+                    .attr("d", path);
+
+                const countryPaths = svg.selectAll(".country")
+                    .data(countryData)
+                    .enter()
+                    .append("path")
+                    .attr("class", "country")
+                    .attr("d", path)
+                    .style("display", showBorders ? "block" : "none");
+
+                countries.push(countryPaths);
+
+                svg.append("path")
+                    .datum(sphere)
+                    .attr("class", "sphere-outline")
+                    .attr("d", path)
+                    .attr("fill", "none")
+                    .attr("stroke", "#4a9eff")
+                    .attr("stroke-width", 1.5);
+
+                setupInteractions();
+                
+            } catch (error) {
+                console.error("加载世界数据失败:", error);
+                svg.append("text")
+                    .attr("x", width / 2)
+                    .attr("y", height / 2)
+                    .attr("text-anchor", "middle")
+                    .attr("fill", "#fff")
+                    .text("数据加载失败，请刷新页面");
+            }
+        }
+
+        function setupInteractions() {
+            const drag = d3.drag()
+                .on("start", function(event) {
+                    stopRotation();
+                    d3.select(this).classed("dragging", true);
+                })
+                .on("drag", function(event) {
+                    const rotate = projection.rotate();
+                    const k = 75 / projection.scale();
+                    projection.rotate([
+                        rotate[0] + event.dx * k,
+                        rotate[1] - event.dy * k
+                    ]);
+                    updateGlobe();
+                })
+                .on("end", function() {
+                    d3.select(this).classed("dragging", false);
+                });
+
+            svg.call(drag);
+
+            svg.on("click", function(event) {
+                const [x, y] = d3.pointer(event);
+                const inverted = projection.invert([x, y]);
+                
+                if (inverted) {
+                    const clickedCountry = countryData.find(country => {
+                        return d3.geoContains(country, inverted);
+                    });
+                    
+                    if (clickedCountry) {
+                        showCountryInfo(clickedCountry, event);
+                    } else {
+                        hideCountryInfo();
+                    }
+                }
+            });
+
+            svg.on("mousemove", function(event) {
+                const [x, y] = d3.pointer(event);
+                const inverted = projection.invert([x, y]);
+                
+                if (inverted) {
+                    const hoveredCountry = countryData.find(country => {
+                        return d3.geoContains(country, inverted);
+                    });
+                    
+                    if (hoveredCountry) {
+                        svg.selectAll(".country").style("opacity", d => 
+                            d === hoveredCountry ? 1 : 0.6
+                        );
+                    } else {
+                        svg.selectAll(".country").style("opacity", 1);
+                    }
+                }
+            });
+        }
+
+        function updateGlobe() {
+            svg.selectAll(".country").attr("d", path);
+            svg.selectAll(".graticule").attr("d", path);
+            svg.select(".sphere-outline").attr("d", path);
+        }
+
+        function showCountryInfo(country, event) {
+            const countryName = country.properties?.name || "未知国家";
+            const countryId = country.id || "N/A";
+            
+            countryInfo.innerHTML = `
+                <strong>${countryName}</strong><br>
+                ID: ${countryId}
+            `;
+            countryInfo.style.left = (event.offsetX + 15) + "px";
+            countryInfo.style.top = (event.offsetY - 10) + "px";
+            countryInfo.classList.add("visible");
+        }
+
+        function hideCountryInfo() {
+            countryInfo.classList.remove("visible");
+        }
+
+        function startRotation() {
+            isRotating = true;
+            document.getElementById("rotate-btn").textContent = "停止旋转";
+            document.getElementById("rotate-btn").classList.add("active");
+            
+            function rotate() {
+                if (!isRotating) return;
+                const rotate = projection.rotate();
+                projection.rotate([rotate[0] + 0.3, rotate[1]]);
+                updateGlobe();
+                rotationTimer = requestAnimationFrame(rotate);
+            }
+            rotationTimer = requestAnimationFrame(rotate);
+        }
+
+        function stopRotation() {
+            isRotating = false;
+            if (rotationTimer) {
+                cancelAnimationFrame(rotationTimer);
+                rotationTimer = null;
+            }
+            document.getElementById("rotate-btn").textContent = "开始旋转";
+            document.getElementById("rotate-btn").classList.remove("active");
+        }
+
+        function toggleRotation() {
+            if (isRotating) {
+                stopRotation();
+            } else {
+                startRotation();
+            }
+        }
+
+        function resetView() {
+            stopRotation();
+            projection.scale(radius)
+                .translate([width / 2, height / 2])
+                .clipAngle(90);
+            updateGlobe();
+        }
+
+        function toggleBorders() {
+            showBorders = !showBorders;
+            svg.selectAll(".country").style("display", showBorders ? "block" : "none");
+            document.getElementById("borders-btn").classList.toggle("active", showBorders);
+        }
+
+        loadWorldData();
+    </script>
+</body>
+</html>
